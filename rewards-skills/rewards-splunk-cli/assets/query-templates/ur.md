@@ -1,60 +1,60 @@
-# UR and ForgeRock Query Starters
+# UR Query Starters
 
-Use these as starter templates and execute through the base CLI.
-
-Generate the UI link with the helper rather than pasting a pre-encoded URL — the helper
-resolves the host from `SPLUNK_ENV`, so the same template works for UAT and prod without
-a manual host swap:
+Execute through the base CLI:
 
 ```bash
-python3 ./scripts/splunk_link.py --spl '<SPL>' --env "${SPLUNK_ENV:-prod}"
+python3 {SKILLS_DIR}/splunk-cli/scripts/splunk_cli.py search '<SPL>'
 ```
 
-All templates below follow the performance rules in SKILL.md: filters in the base search,
-`| fields` before transforms, `TERM()` for high-cardinality IDs, no leading wildcards.
+All templates follow `references/query-performance.md`: filters in the base search,
+`| fields` before transforms, `TERM()` for high-cardinality IDs, no leading wildcards,
+no `tstats`, no `transaction`.
+
+Show the SPL in your response so it can be copied and run directly. Do not build
+Splunk UI deeplinks. The base CLI resolves the environment and host.
+
+Replace `earliest`/`latest` to match the scoped window. Prod default is `-1h`.
+
+**These are written for prod.** They are correct in UAT too, just slower — UAT has
+no indexed fields, so base-search filters apply at search time. Narrow the window
+before running any of these against UAT.
 
 ---
 
 ## UR access errors by endpoint
 
-Counts only — use `tstats` where the data model is accelerated.
-
-```spl
-| tstats count
-  where index=cfs_digital_ultimate_rewards_aws_89592
-    sourcetype=cfs_ultimate_rewards_ur_access_st
-    earliest=-1h latest=now
-  by urlPath, httpCode
-| sort - count
-```
-
-Fallback if `tstats` is unavailable on this data:
+Bounded regular search. Filtering to errors in the base search keeps this cheap
+even without indexed fields.
 
 ```spl
 index=cfs_digital_ultimate_rewards_aws_89592 sourcetype=cfs_ultimate_rewards_ur_access_st
   earliest=-1h latest=now
 | fields urlPath, httpCode
-| chart count by urlPath, httpCode
+| eval status=tonumber(httpCode)
+| where status>=400
+| stats count by urlPath, status
+| sort - count
 ```
+
+For all traffic rather than just errors, drop the `| where` and use
+`| stats count by urlPath, httpCode`.
 
 ---
 
 ## UR error rate by endpoint
 
 ```spl
-| tstats count
-  where index=cfs_digital_ultimate_rewards_aws_89592
-    sourcetype=cfs_ultimate_rewards_ur_access_st
-    earliest=-1h latest=now
-  by urlPath, httpCode
-| eval errors=if(httpCode>=500, count, 0)
-| stats sum(errors) as errors, sum(count) as total by urlPath
+index=cfs_digital_ultimate_rewards_aws_89592 sourcetype=cfs_ultimate_rewards_ur_access_st
+  earliest=-1h latest=now
+| fields urlPath, httpCode
+| eval status=tonumber(httpCode), is_error=if(status>=500, 1, 0)
+| stats sum(is_error) as errors, count as total by urlPath
 | eval error_rate=round(errors/total*100, 2)
 | where total > 50
 | sort - error_rate
 ```
 
-`| where` is correct here — it filters after the aggregate, which is the case it's for.
+`| where` is correct here — it filters after the aggregate, which is the case it is for.
 
 ---
 
@@ -147,29 +147,16 @@ index=cfs_digital_ultimate_rewards_aws_89592 sourcetype=cfs_ultimate_rewards_ur_
 
 ---
 
-## ForgeRock trace lookup
+## Recent 5xx trend by endpoint
 
-Window widened backward — FR auth precedes the UR request. See correlation timing table.
-
-```spl
-index=cfs_digauthciam_81712 sourcetype=cfs_digauthciam_ig_lob_aws*
-  TERM(<TRACE_ID>) earliest=-1h latest=now
-| fields _time, traceId, transactionId, result, message
-| sort _time
-```
-
----
-
-## Deploy-window comparison
-
-Compares the current window against the same window a day earlier — separates a real
-regression from normal daily variation.
+Shows recent HTTP 5xx volume by endpoint in 10-minute buckets. Use this before
+widening the search window.
 
 ```spl
-| tstats count
-  where index=cfs_digital_ultimate_rewards_aws_89592
-    sourcetype=cfs_ultimate_rewards_ur_access_st
-    httpCode>=500 earliest=-2h latest=now
-  by _time span=10m, urlPath
-| timechart span=10m sum(count) by urlPath
+index=cfs_digital_ultimate_rewards_aws_89592 sourcetype=cfs_ultimate_rewards_ur_access_st
+  earliest=-2h latest=now
+| fields _time, urlPath, httpCode
+| eval status=tonumber(httpCode)
+| where status>=500
+| timechart span=10m count by urlPath
 ```

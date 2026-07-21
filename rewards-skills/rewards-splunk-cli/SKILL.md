@@ -1,12 +1,12 @@
 ---
 name: rewards-splunk-cli
-description: "Thin rewards knowledge wrapper over splunk-cli. Use whenever investigating Ultimate Rewards (UR) or ForgeRock (FR) logs in Splunk, correlating UR app/access/auth traces, triaging errors or latency by profileId, tracing a traceId across indexes, or writing rewards-focused SPL. Trigger this even when the user just mentions a rewards error, a slow endpoint, a profileId, or 'check Splunk' without naming a skill. Delegates authentication, instance selection, retries, and command mechanics to splunk-cli."
+description: "Rewards domain knowledge wrapper over the splunk-cli base skill. Use whenever investigating Ultimate Rewards (UR) or ForgeRock (FR) logs in Splunk — triaging errors or latency, tracing a profileId or traceId, pivoting between UR app, UR access, and ForgeRock auth logs, or writing rewards SPL. Trigger this even when the user only mentions a rewards error, a slow endpoint, a profileId, a traceId, or says 'check Splunk' without naming a skill. Delegates authentication, environment and host resolution, retries, redaction, and command mechanics to splunk-cli."
 argument-hint: "Describe the rewards issue (profileId, endpoint, traceId, time window, env)"
 ---
 
 # Rewards Splunk CLI
 
-Thin wrapper skill for Rewards investigations.
+Domain knowledge wrapper for Ultimate Rewards and ForgeRock investigations.
 
 This skill contains rewards domain knowledge only. All execution mechanics are
 delegated to the base skill and CLI at:
@@ -19,24 +19,28 @@ delegated to the base skill and CLI at:
 The base `splunk-cli` skill is the source of truth for:
 
 - authentication and token handling
+- environment selection and host resolution (UAT vs prod)
 - instance selection and cache behavior
 - 401 re-auth and retry flow
 - command semantics and flags
+- output redaction
 - dashboard operations
 
 This wrapper owns only:
 
-- rewards index/sourcetype presets
-- UR ↔ FR correlation mappings
-- rewards-specific pitfalls
-- known-noise suppression catalog
-- rewards query starter templates
+- rewards index and sourcetype presets
+- UR and FR field display maps
+- cross-index correlation mappings
+- rewards-specific noise catalog
+- rewards query starter templates and the proven-query library
+- query performance rules and output format for rewards work
 
-Do not re-implement or fork base CLI behavior in this wrapper.
+Do not re-implement or fork base CLI behavior here. Never hardcode a Splunk host
+or environment in this skill — the base CLI resolves both.
 
 ## When to Use
 
-Use this skill when you need rewards-specific Splunk help for:
+Use this skill for rewards-specific Splunk help:
 
 - Ultimate Rewards application and access logs
 - ForgeRock authentication trace correlation
@@ -46,126 +50,122 @@ Use this skill when you need rewards-specific Splunk help for:
 Do not use this skill for generic Splunk operations unrelated to Rewards.
 Use `splunk-cli` directly for non-domain-specific tasks.
 
-## Rewards Knowledge Pack
+## Standard Investigation Flow
 
-Read the reference file that matches the task — not all of them.
+Follow these steps in order. Each names the file to read at that point. Steps 6
+and 7 are the ones most often skipped, and skipping them is what turns a correct
+query into a wrong conclusion.
+
+**1. Scope.** Confirm environment and time window. Prod defaults to `earliest=-1h`.
+A window beyond 24h on prod needs explicit user confirmation before running.
+
+**2. Presets.** Read the index file for the domain in scope:
+- UR → [references/indexes/ur.md](./references/indexes/ur.md)
+- ForgeRock → [references/indexes/forgerock.md](./references/indexes/forgerock.md)
+
+Take index, sourcetype, the field display map, and the default output fields from there.
+
+**3. Plan.** If the question spans indexes, or if a symptom is already known, read
+[references/correlation/ur-forgerock.md](./references/correlation/ur-forgerock.md)
+**before** writing SPL. Two things there change the query itself: the join keys, and
+the timing skew. Searching downstream with the same window as upstream drops
+correlated events and reads as "no downstream activity." If the symptom is known,
+check Failure Signatures in that file to pick the next query rather than searching broadly.
+
+**4. Construct.** Check [assets/query-library.md](./assets/query-library.md) **first** —
+if a proven query already answers the question, use it rather than writing new SPL.
+Match on intent, not exact wording.
+
+If nothing matches, apply [references/query-performance.md](./references/query-performance.md)
+before writing SPL, not after — several rules are pre-execution checks that cannot
+be applied retroactively. Start from a template where one fits:
+- UR → [assets/query-templates/ur.md](./assets/query-templates/ur.md)
+- ForgeRock → [assets/query-templates/forgerock.md](./assets/query-templates/forgerock.md)
+
+**5. Execute.** Through the base CLI only:
+```bash
+python3 {SKILLS_DIR}/splunk-cli/scripts/splunk_cli.py search '<SPL>'
+```
+
+**6. Filter.** Read the noise catalog for the domain and apply suppression — always,
+even when results look clean:
+- UR → [references/noise/ur.md](./references/noise/ur.md)
+- ForgeRock → [references/noise/forgerock.md](./references/noise/forgerock.md)
+
+Suppress from the summary, never from the counts. An entry past its `Review by`
+date is not suppressed.
+
+**7. Verify.** Run [references/pitfalls.md](./references/pitfalls.md) before drawing
+any conclusion — always. This is the step that catches unit errors, repurposed
+fields, and incomplete-record traps.
+
+**8. Report.** Format per [references/output-format.md](./references/output-format.md).
+
+**9. Capture.** If this investigation produced a query worth reusing — one that ran
+repeatedly, resolved an incident, or improved on a stored query — append it to
+[assets/query-library.md](./assets/query-library.md) per the format there. Skip this
+for routine one-off lookups. The library only becomes useful if writing back is part
+of the flow.
+
+## Reference Index
 
 | File | Read when |
 |---|---|
-| [references/indexes/ur-forgerock.md](./references/indexes/ur-forgerock.md) | Choosing index/sourcetype, or mapping a raw field to a display name |
-| [references/correlation/ur-forgerock.md](./references/correlation/ur-forgerock.md) | Pivoting across UR app → UR access → ForgeRock |
-| [references/noise/ur-forgerock.md](./references/noise/ur-forgerock.md) | Any time errors are counted or reported — always |
-| [references/pitfalls.md](./references/pitfalls.md) | Before finalizing findings — always |
-| [assets/query-templates/ur-forgerock.md](./assets/query-templates/ur-forgerock.md) | Starting a new investigation |
-| [assets/queries.yaml](./assets/queries.yaml) | Looking for an existing parameterized query |
-
-## Standard Investigation Flow
-
-1. Select the rewards environment and time window (`SPLUNK_ENV`, default `prod`, default `-1h`).
-2. Use index/sourcetype presets from the rewards knowledge pack.
-3. Execute SPL through the base CLI only.
-4. Correlate UR app/access logs, then join with FR traces when needed.
-5. Apply the noise catalog — suppress from summary, never from counts.
-6. Apply pitfalls checks before final conclusions.
-7. Emit output per the Output Contract below.
+| [references/indexes/ur.md](./references/indexes/ur.md) | Step 2 — UR index, sourcetype, field display map |
+| [references/indexes/forgerock.md](./references/indexes/forgerock.md) | Step 2 — FR index, sourcetype, field display map |
+| [references/correlation/ur-forgerock.md](./references/correlation/ur-forgerock.md) | Step 3 — cross-index pivots, timing skew, failure signatures |
+| [assets/query-library.md](./assets/query-library.md) | Step 4 — check first; step 9 — append proven queries |
+| [references/query-performance.md](./references/query-performance.md) | Step 4 — before writing any SPL |
+| [assets/query-templates/ur.md](./assets/query-templates/ur.md) | Step 4 — UR starters |
+| [assets/query-templates/forgerock.md](./assets/query-templates/forgerock.md) | Step 4 — FR starters |
+| [references/noise/ur.md](./references/noise/ur.md) | Step 6 — always, before reporting UR errors |
+| [references/noise/forgerock.md](./references/noise/forgerock.md) | Step 6 — always, before reporting FR errors |
+| [references/pitfalls.md](./references/pitfalls.md) | Step 7 — always, before concluding |
+| [references/output-format.md](./references/output-format.md) | Step 8 — response structure and display rules |
 
 ## Execution Rules
 
-- Always run SPL via the base CLI command:
-  `python3 {SKILLS_DIR}/splunk-cli/scripts/splunk_cli.py search '<SPL>'`
-- Time-bound all queries. Prod defaults to `earliest=-1h`.
-  A window greater than 24h on prod requires explicit user confirmation first —
-  wide windows on this dataset time out and produce partial results that look complete.
+- Run SPL via the base CLI only. Never bypass it with raw HTTP calls.
+- Time-bound every query. Prod default `earliest=-1h`; beyond 24h needs confirmation.
 - Never read or print token values.
-- Never bypass the base CLI with raw HTTP calls.
-- Never hardcode a host. Resolve from `config/environments.yaml` via `SPLUNK_ENV`.
-
-## Query Performance Rules
-
-These matter because UR access logs are high-volume; the difference between a
-compliant and non-compliant query here is often 10x on wall-clock time.
-
-- **Filter in the base search, not `| where`.** `| where responseMs>5000000` evaluates
-  every returned event. `responseMs>5000000` in the base search filters at the index layer.
-  Use `| where` only for comparisons between two fields or post-`stats` filtering.
-- **`| fields` immediately after the base search**, before any transform. This cuts the
-  map-phase payload moving between indexers and search head. Add `| table` later for display order.
-- **`TERM()` for high-cardinality IDs** — profileId, traceId, SM_CIGPROFILEID.
-  `TERM(abc-123)` hits the index directly instead of scanning.
-- **No leading wildcards.** `*foo` forces a full scan.
-- **Prefer `tstats`** for pure counts and aggregates where the data model is accelerated:
-  `| tstats count where index=... by urlPath, httpCode`
-- **`stats` over `transaction`.** `transaction` is memory-bound and truncates silently
-  under pressure — you get a plausible-looking wrong answer. Use
-  `| stats earliest(_time) as start, latest(_time) as end, values(httpCode) by traceId`.
-- **`| head N` early** when sampling rather than aggregating.
-
-## Output Contract
-
-The person reading this output is usually triaging under time pressure and does not
-want raw Splunk field names. Use this exact structure:
-
-```
-## Summary
-2–3 plain sentences. What happened, where, how bad. No SPL, no raw field names.
-
-## Findings
-Table using display names from references/indexes/ur-forgerock.md.
-Profile ID — not profileId. Latency (s) — not responseMs.
-
-## Suppressed
-N known-noise events (ID ×count, within/above baseline). Omit section if zero.
-
-## Cost
-Scanned N events in T seconds.
-
-## Open in Splunk
-<deeplink>
-```
-
-Rules:
-
-- **Never surface**: `_raw`, `punct`, `splunk_server`, `linecount`, `date_*`, `timestartpos`, `index`, `sourcetype`, `source`, `host`, `eventtype`, `tag`.
-- **Always convert `responseMs` to seconds before display.** It is microseconds, not
-  milliseconds — see pitfalls. Displaying it raw has produced wrong severity calls before.
-- **Always emit the deeplink**, including on zero results and on errors. It lets the
-  person verify without another round trip.
-- **Hide the SPL by default.** Show it only if the person asks, or if the query returned
-  nothing and the SPL is the likely explanation.
-- If a finding rests on a field flagged unreliable in pitfalls, say so in one clause
-  rather than presenting it as settled.
-
-## One-Click Splunk UI Links
-
-Generate links with the helper rather than hand-encoding:
-
-```bash
-python3 ./scripts/splunk_link.py --spl '<SPL>' --env prod
-```
-
-If the base CLI returns a job `sid`, prefer linking to the completed job — it shows the
-person exactly the result set being described, without re-running the search:
-
-```bash
-python3 ./scripts/splunk_link.py --sid <SID> --env prod
-```
-
-Keep `earliest` and `latest` in the SPL so the UI opens with a bounded window.
+- Never hardcode a host or environment. The base CLI resolves these.
+- Show the SPL in the response so it can be copied and run directly. Do not
+  construct Splunk UI deeplinks.
 
 ## Scalability Pattern
 
-As new rewards domains are added:
+Adding a domain to this pack — four files and four table rows:
 
-- add one file per domain under `references/indexes/`
-- add one correlation file per domain under `references/correlation/`
-- add one noise file per domain under `references/noise/`
-- add one query template file per domain under `assets/query-templates/`
-- append entries to `assets/queries.yaml` with the domain in the `id`
+```
+references/indexes/<domain>.md          index, sourcetype, field display map
+references/noise/<domain>.md            known ignorable errors
+assets/query-templates/<domain>.md      starters
+references/correlation/<a>-<b>.md       only if it pivots to another domain
+```
 
-Group by domain, not by index. UR and ForgeRock share `traceId`, so they belong in one
-pack. Split a domain out when it gets a separate owner, not when it gains an index.
+Correlation files are named `<upstream>-<downstream>.md` and are shared between
+domains rather than owned by one. Everything else is per-domain. Add the new files
+to the Reference Index table and to the relevant steps in the flow.
 
-For a new team entirely: create a sibling wrapper skill (`<team>-splunk-cli`) with the same
-layout and the same delegation contract. The base `splunk-cli` skill never changes.
+`assets/query-library.md` is shared across all domains — tag each entry with its
+domain in the Index table rather than creating a per-domain library.
 
-Keep this SKILL.md concise and route detail to reference files.
+Adding a team — create a sibling wrapper skill (`<team>-splunk-cli`) with this same
+layout and delegation contract. The base `splunk-cli` skill never changes. That
+property is what makes this scale past one team.
+
+## Maintenance
+
+| Task | Cadence |
+|---|---|
+| Regenerate field maps via `fieldsummary` / `metadata`, diff, PR the delta | quarterly |
+| Review noise entries past their `Review by` date | at expiry |
+| Fill in `TBD` baselines in the noise catalogs | before trusting suppression |
+| Promote repeat ad-hoc queries into `assets/query-library.md` | monthly |
+| Prune library entries unused for a year | annually |
+
+Two known gaps, both flagged in-file: noise baselines are unmeasured
+(`status: unverified`), and ForgeRock field names are unconfirmed against a
+`fieldsummary` run.
+
+Keep this SKILL.md as routing and flow. Detail belongs in the reference files.

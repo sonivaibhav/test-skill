@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# One-time setup for the rewards-skills repo on a new machine.
-#
-# Usage:
-#   ./setup.sh                                  # init locally, no remote
+# One-time setup on a new machine.
+#   ./setup.sh                                    # init locally
 #   ./setup.sh git@github.com:you/rewards-skills.git
-#
-# Sets the commit author to the account you specified. Repo-local config only —
-# your global git identity is left alone.
-
 set -euo pipefail
 
 GIT_NAME="${GIT_AUTHOR_NAME_OVERRIDE:-sonivaibhav332}"
@@ -17,41 +11,30 @@ REMOTE="${1:-}"
 cd "$(dirname "$0")"
 
 if [ ! -d .git ]; then
-  git init -q
-  git checkout -q -b main 2>/dev/null || true
+  git init -q && git checkout -q -b main 2>/dev/null || true
   echo "initialized git repo"
-else
-  echo "git repo already present"
 fi
 
 git config user.name  "$GIT_NAME"
 git config user.email "$GIT_EMAIL"
 echo "commit author: $GIT_NAME <$GIT_EMAIL>"
 
-# Verify nothing sensitive is about to be committed.
-if git ls-files --others --exclude-standard | grep -qE '(^|/)\.env$'; then
-  echo "ERROR: .env is untracked but not ignored. Check .gitignore before committing." >&2
-  exit 1
-fi
-
-chmod +x rewards-splunk-cli/scripts/*.py 2>/dev/null || true
-
 git add -A
 if git diff --cached --quiet; then
   echo "nothing to commit"
 else
-  git commit -q -m "Add rewards-splunk-cli skill
+  git commit -q -m "rewards-splunk-cli: knowledge-only skill for UR and ForgeRock
 
-Domain wrapper over the splunk-cli base skill for Ultimate Rewards and
-ForgeRock investigations.
+Domain wrapper over the splunk-cli base skill. Markdown only — auth,
+environment/host resolution, and redaction stay in the base skill.
 
-- Index/sourcetype presets with raw-to-display field mapping
-- Cross-index correlation map with timing skew and failure signatures
-- Known-noise catalog with baselines, escalation triggers, and expiry
-- Pitfalls checklist covering data, query, and reporting traps
-- Query templates and a parameterized query library
-- Deeplink builder resolving host from environment config
-- Redaction, SPL guardrail checks, and query audit logging"
+- Explicit 8-step investigation flow naming the file to read at each step
+- Field display maps for UR app, UR access, and ForgeRock
+- Correlation map with timing skew and failure signatures
+- Known-noise catalogs with baselines, escalation triggers, and expiry
+- Query performance rules with pre-execution checks
+- Output format contract, separately tweakable per team
+- Pitfalls checklist covering interpretation and result sanity"
   echo "committed"
 fi
 
@@ -59,15 +42,10 @@ if [ -n "$REMOTE" ]; then
   git remote remove origin 2>/dev/null || true
   git remote add origin "$REMOTE"
   echo "remote set: $REMOTE"
-  echo
-  echo "Push with:  git push -u origin main"
+  echo "push with: git push -u origin main"
 else
-  echo
-  echo "No remote given. Add one with:"
-  echo "  git remote add origin git@github.com:<you>/rewards-skills.git"
-  echo "  git push -u origin main"
+  echo "add a remote:  git remote add origin <url> && git push -u origin main"
 fi
 
-echo
-echo "Install the skill:"
-echo "  ln -s \"\$(pwd)/rewards-splunk-cli\" ~/.copilot/skills/rewards-splunk-cli"
+echo ""
+echo "install: ln -s \"\$(pwd)/rewards-splunk-cli\" ~/.copilot/skills/rewards-splunk-cli"
